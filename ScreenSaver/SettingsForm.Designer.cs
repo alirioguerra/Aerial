@@ -47,6 +47,7 @@ namespace ScreenSaver
             this.tabCache = new System.Windows.Forms.TabPage();
             this.groupBox2 = new System.Windows.Forms.GroupBox();
             this.numOfCurrDown_lbl = new System.Windows.Forms.Label();
+            this.downloadProgressBar = new System.Windows.Forms.ProgressBar();
             this.fullDownloadBtn = new System.Windows.Forms.Button();
             this.lblFreeSpace = new System.Windows.Forms.Label();
             this.btnPurgeCache = new System.Windows.Forms.Button();
@@ -242,6 +243,7 @@ namespace ScreenSaver
             // 
             // groupBox2
             // 
+            this.groupBox2.Controls.Add(this.downloadProgressBar);
             this.groupBox2.Controls.Add(this.numOfCurrDown_lbl);
             this.groupBox2.Controls.Add(this.fullDownloadBtn);
             this.groupBox2.Controls.Add(this.lblFreeSpace);
@@ -260,13 +262,19 @@ namespace ScreenSaver
             // 
             // numOfCurrDown_lbl
             // 
-            this.numOfCurrDown_lbl.AutoSize = true;
-            this.numOfCurrDown_lbl.Location = new System.Drawing.Point(250, 46);
+            this.numOfCurrDown_lbl.Location = new System.Drawing.Point(16, 175);
             this.numOfCurrDown_lbl.Margin = new System.Windows.Forms.Padding(2, 0, 2, 0);
             this.numOfCurrDown_lbl.Name = "numOfCurrDown_lbl";
-            this.numOfCurrDown_lbl.Size = new System.Drawing.Size(116, 13);
+            this.numOfCurrDown_lbl.Size = new System.Drawing.Size(357, 36);
             this.numOfCurrDown_lbl.TabIndex = 21;
-            this.numOfCurrDown_lbl.Text = "# of files downloading: ";
+            this.numOfCurrDown_lbl.Text = "Download status: idle";
+            // 
+            // downloadProgressBar
+            // 
+            this.downloadProgressBar.Location = new System.Drawing.Point(16, 218);
+            this.downloadProgressBar.Name = "downloadProgressBar";
+            this.downloadProgressBar.Size = new System.Drawing.Size(357, 18);
+            this.downloadProgressBar.TabIndex = 22;
             // 
             // fullDownloadBtn
             // 
@@ -282,7 +290,7 @@ namespace ScreenSaver
             // lblFreeSpace
             // 
             this.lblFreeSpace.AutoSize = true;
-            this.lblFreeSpace.Location = new System.Drawing.Point(16, 110);
+            this.lblFreeSpace.Location = new System.Drawing.Point(16, 72);
             this.lblFreeSpace.Name = "lblFreeSpace";
             this.lblFreeSpace.Size = new System.Drawing.Size(111, 13);
             this.lblFreeSpace.TabIndex = 19;
@@ -290,7 +298,7 @@ namespace ScreenSaver
             // 
             // btnPurgeCache
             // 
-            this.btnPurgeCache.Location = new System.Drawing.Point(231, 105);
+            this.btnPurgeCache.Location = new System.Drawing.Point(231, 67);
             this.btnPurgeCache.Name = "btnPurgeCache";
             this.btnPurgeCache.Size = new System.Drawing.Size(152, 23);
             this.btnPurgeCache.TabIndex = 18;
@@ -301,7 +309,7 @@ namespace ScreenSaver
             // lblCacheSize
             // 
             this.lblCacheSize.AutoSize = true;
-            this.lblCacheSize.Location = new System.Drawing.Point(16, 86);
+            this.lblCacheSize.Location = new System.Drawing.Point(16, 50);
             this.lblCacheSize.Name = "lblCacheSize";
             this.lblCacheSize.Size = new System.Drawing.Size(101, 13);
             this.lblCacheSize.TabIndex = 17;
@@ -309,7 +317,7 @@ namespace ScreenSaver
             // 
             // btnOpenCache
             // 
-            this.btnOpenCache.Location = new System.Drawing.Point(231, 80);
+            this.btnOpenCache.Location = new System.Drawing.Point(231, 42);
             this.btnOpenCache.Name = "btnOpenCache";
             this.btnOpenCache.Size = new System.Drawing.Size(152, 23);
             this.btnOpenCache.TabIndex = 16;
@@ -320,7 +328,7 @@ namespace ScreenSaver
             // chkCacheVideos
             // 
             this.chkCacheVideos.AutoSize = true;
-            this.chkCacheVideos.Location = new System.Drawing.Point(6, 19);
+            this.chkCacheVideos.Location = new System.Drawing.Point(16, 22);
             this.chkCacheVideos.Name = "chkCacheVideos";
             this.chkCacheVideos.Size = new System.Drawing.Size(154, 17);
             this.chkCacheVideos.TabIndex = 13;
@@ -330,7 +338,7 @@ namespace ScreenSaver
             // changeCacheLocationButton
             // 
             this.changeCacheLocationButton.Enabled = false;
-            this.changeCacheLocationButton.Location = new System.Drawing.Point(231, 139);
+            this.changeCacheLocationButton.Location = new System.Drawing.Point(231, 105);
             this.changeCacheLocationButton.Name = "changeCacheLocationButton";
             this.changeCacheLocationButton.Size = new System.Drawing.Size(152, 23);
             this.changeCacheLocationButton.TabIndex = 15;
@@ -342,10 +350,10 @@ namespace ScreenSaver
             // 
             this.txtCacheFolderPath.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
             | System.Windows.Forms.AnchorStyles.Right)));
-            this.txtCacheFolderPath.Location = new System.Drawing.Point(6, 141);
+            this.txtCacheFolderPath.Location = new System.Drawing.Point(16, 106);
             this.txtCacheFolderPath.Name = "txtCacheFolderPath";
             this.txtCacheFolderPath.ReadOnly = true;
-            this.txtCacheFolderPath.Size = new System.Drawing.Size(218, 20);
+            this.txtCacheFolderPath.Size = new System.Drawing.Size(209, 20);
             this.txtCacheFolderPath.TabIndex = 14;
             // 
             // tabSource
@@ -484,6 +492,7 @@ namespace ScreenSaver
         private System.Windows.Forms.TextBox changeVideoSourceText;
         private System.Windows.Forms.Button fullDownloadBtn;
         private System.Windows.Forms.Label numOfCurrDown_lbl;
+        private System.Windows.Forms.ProgressBar downloadProgressBar;
         private System.Windows.Forms.Button SetToFourK_btn;
         private System.Windows.Forms.ComboBox cbMultiScreenMode;
     }

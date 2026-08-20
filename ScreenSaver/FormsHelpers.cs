@@ -1,5 +1,4 @@
-﻿
-using System;
+﻿using System;
 using System.ComponentModel;
 using System.Drawing;
 using System.Linq;
@@ -13,12 +12,14 @@ namespace Aerial
         {
             var list = Enum.GetValues(typeof(T))
                 .Cast<T>()
-                .Select(x => new
+                .Select(x =>
                 {
-                    Value = x,
-                    Description =
-                        (Attribute.GetCustomAttribute(x.GetType().GetField(x.ToString()), typeof(DescriptionAttribute)) as DescriptionAttribute)?.Description
-                        ?? x.ToString()
+                    var attr = Attribute.GetCustomAttribute(x.GetType().GetField(x.ToString()), typeof(DescriptionAttribute)) as DescriptionAttribute;
+                    return new
+                    {
+                        Value = x,
+                        Description = attr != null ? attr.Description : x.ToString()
+                    };
                 })
                 .OrderBy(x => x.Value)
                 .ToList();
@@ -28,14 +29,8 @@ namespace Aerial
             combobox.SelectedValue = defaultValue;
         }
 
-        /// <summary>
-        /// Gets the bounds of all the specified screens.
-        /// </summary>
-        /// <param name="screens"></param>
-        /// <returns></returns>
         public static Rectangle GetBounds(this Screen[] screens)
         {
-            // find edges of all monitors
             var topMost = screens.Min(x => x.Bounds.Top);
             var leftMost = screens.Min(x => x.Bounds.Left);
             var bottomMost = screens.Max(x => x.Bounds.Bottom);

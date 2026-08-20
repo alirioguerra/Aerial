@@ -38,12 +38,26 @@ namespace Aerial
                 }
             };
 
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
+            try
+            {
+                NetworkBootstrap.Configure();
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Caching.Setup();
+                Run(args);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    "Aerial failed to start:\n\n" + ex.Message,
+                    "Aerial",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+        }
 
-            Caching.Setup();
-
-
+        static void Run(string[] args)
+        {
             if (args.Length > 0)
             {
                 string firstArgument = args[0].ToLower().Trim();

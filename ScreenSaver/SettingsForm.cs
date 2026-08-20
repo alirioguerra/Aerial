@@ -6,6 +6,7 @@ using Aerial;
 using System.Diagnostics;
 using System.Collections.Generic;
 using System.Net;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
 namespace ScreenSaver
@@ -58,7 +59,13 @@ namespace ScreenSaver
 
             ShowSpace();
 
-            PopulateChosenVideoGroup();
+            try
+            {
+                PopulateChosenVideoGroup();
+            }
+            catch (Exception)
+            {
+            }
 
             InitPlayer();
         }
@@ -91,7 +98,25 @@ namespace ScreenSaver
             if (cbLivePreview.Checked && e.Node.FullPath.Contains("\\"))
             {
                 string url = tvChosen.GetUrl(e.Node.FullPath);
-                player.URL = Caching.TryHit(url);
+                if (Caching.IsHit(url))
+                {
+                    player.URL = Caching.Get(url);
+                }
+                else
+                {
+                    Task.Factory.StartNew(() => Caching.EnsureLocal(url))
+                        .ContinueWith(t =>
+                        {
+                            var localPath = t.Status == TaskStatus.RanToCompletion ? t.Result : null;
+                            if (IsDisposed || !IsHandleCreated || string.IsNullOrEmpty(localPath))
+                                return;
+                            BeginInvoke(new Action(() =>
+                            {
+                                if (!IsDisposed && File.Exists(localPath))
+                                    player.URL = localPath;
+                            }));
+                        });
+                }
             }
         }
 
@@ -133,7 +158,73 @@ namespace ScreenSaver
 
         private void updateNumCurrDownloads(object sender, EventArgs e)
         {
-            numOfCurrDown_lbl.Text = "# of files downloading: " + Caching.NumOfCurrentDownloads;
+            ShowSpace();
+
+            int done = Caching.QueueCompleted + Caching.QueueFailed + Caching.QueueSkipped;
+            int total = Caching.QueueTotal + Caching.QueueSkipped;
+            if (total < done)
+                total = done;
+
+            if (Caching.IsBatchRunning || Caching.NumOfCurrentDownloads > 0)
+            {
+                fullDownloadBtn.Enabled = false;
+                var file = Caching.CurrentFileName;
+                if (string.IsNullOrEmpty(file))
+                    file = "...";
+
+                string sizePart = "";
+                if (Caching.CurrentTotalBytes > 0)
+                {
+                    sizePart = string.Format(" ({0:0.0}/{1:0.0} MB)",
+                        Caching.CurrentBytes / 1024.0 / 1024.0,
+                        Caching.CurrentTotalBytes / 1024.0 / 1024.0);
+                    downloadProgressBar.Style = ProgressBarStyle.Continuous;
+                    downloadProgressBar.Maximum = 100;
+                    downloadProgressBar.Value = Math.Max(0, Math.Min(100,
+                        (int)(Caching.CurrentBytes * 100 / Caching.CurrentTotalBytes)));
+                }
+                else if (Caching.CurrentBytes > 0)
+                {
+                    sizePart = string.Format(" ({0:0.0} MB)", Caching.CurrentBytes / 1024.0 / 1024.0);
+                    downloadProgressBar.Style = ProgressBarStyle.Marquee;
+                }
+                else
+                {
+                    downloadProgressBar.Style = ProgressBarStyle.Marquee;
+                }
+
+                numOfCurrDown_lbl.Text = string.Format(
+                    "Downloading {0}/{1}: {2}{3}\nOK: {4}  Failed: {5}  Cached: {6}",
+                    Caching.QueueCompleted + Caching.QueueFailed + 1,
+                    Math.Max(Caching.QueueTotal, 1),
+                    file,
+                    sizePart,
+                    Caching.QueueCompleted,
+                    Caching.QueueFailed,
+                    Caching.QueueSkipped);
+            }
+            else if (Caching.QueueTotal > 0 || Caching.QueueSkipped > 0)
+            {
+                fullDownloadBtn.Enabled = true;
+                downloadProgressBar.Style = ProgressBarStyle.Continuous;
+                downloadProgressBar.Maximum = 100;
+                int processed = Caching.QueueCompleted + Caching.QueueFailed;
+                int denom = Math.Max(Caching.QueueTotal, 1);
+                downloadProgressBar.Value = Math.Max(0, Math.Min(100, processed * 100 / denom));
+                numOfCurrDown_lbl.Text = string.Format(
+                    "Finished. OK: {0}  Failed: {1}  Already cached: {2}{3}",
+                    Caching.QueueCompleted,
+                    Caching.QueueFailed,
+                    Caching.QueueSkipped,
+                    string.IsNullOrEmpty(Caching.LastError) ? "" : "\nLast error: " + Caching.LastError);
+            }
+            else
+            {
+                fullDownloadBtn.Enabled = true;
+                downloadProgressBar.Style = ProgressBarStyle.Continuous;
+                downloadProgressBar.Value = 0;
+                numOfCurrDown_lbl.Text = "Download status: idle";
+            }
         }
 
         private void ShowSpace()
@@ -268,34 +359,46 @@ namespace ScreenSaver
 
         private void fullDownloadBtn_Click(object sender, EventArgs e)
         {
+            if (Caching.IsBatchRunning)
+                return;
+
             var movies = AerialContext.GetAllMovies();
-
-
-            var cacheFree = NativeMethods.GetExplorerFileSize(Caching.CacheSpace());
-            if (MessageBox.Show("Downloading all videos may take over 10GB of space, do you want to procede? " +
-                                "(You currently have " + cacheFree + " of space free)", "Download?", MessageBoxButtons.YesNo) != DialogResult.Yes)
+            if (movies == null || movies.Count == 0)
             {
-                //don't download if user cancels
+                MessageBox.Show("No videos found to download. Check the video source JSON.", "Download",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            try
+            var urls = movies.Select(m => m.url).Where(u => !string.IsNullOrEmpty(u)).Distinct().ToList();
+            var already = Caching.CountCached(urls);
+            var pending = urls.Count - already;
+            var cacheFree = NativeMethods.GetExplorerFileSize(Caching.CacheSpace());
+
+            if (pending <= 0)
             {
-                foreach (var movie in movies)
-                {
-                    if (!Caching.IsHit(movie.url))
-                    {
-                        Caching.StartDelayedCache(movie.url);
-                        Trace.WriteLine("Downloading " + movie.url);
-                    } else
-                    {
-                        Trace.WriteLine(movie.url + " is already cached");
-                    }
-                }
-            } catch (WebException err)
-            {
-                Trace.WriteLine("Error downloading all videos: " + err.ToString());
+                MessageBox.Show("All " + urls.Count + " videos are already cached.", "Download",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
             }
+
+            if (MessageBox.Show(
+                    "Download " + pending + " video(s)? (" + already + " already cached)\n" +
+                    "This may use several GB. Free space: " + cacheFree,
+                    "Download?",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question) != DialogResult.Yes)
+            {
+                return;
+            }
+
+            chkCacheVideos.Checked = true;
+            Caching.ResetProgress();
+            Caching.EnqueueAll(urls);
+            fullDownloadBtn.Enabled = false;
+            downloadProgressBar.Style = ProgressBarStyle.Marquee;
+            numOfCurrDown_lbl.Text = "Starting download of " + pending + " video(s)...";
+            tabs.SelectedTab = tabCache;
         }
     }
 }

@@ -19,50 +19,56 @@ namespace Aerial
         public string ChosenMovies = "";
         public string JsonURL = AerialGlobalVars.appleVideosURI;
 
-#pragma warning disable CS0618 // Type or member is obsolete
+#pragma warning disable 0618
         public RegSettings()
         {
             RegistryKey key = Registry.CurrentUser.OpenSubKey(keyAddress);
             if (key != null)
             {
-                DifferentMoviesOnDual = bool.Parse(key.GetValue(nameof(DifferentMoviesOnDual)) as string ?? "True");
-                MultiscreenDisabled = bool.Parse(key.GetValue(nameof(MultiscreenDisabled)) as string ?? "True");
+                DifferentMoviesOnDual = bool.Parse(key.GetValue("DifferentMoviesOnDual") as string ?? "True");
+                MultiscreenDisabled = bool.Parse(key.GetValue("MultiscreenDisabled") as string ?? "True");
 
-                if (!Enum.TryParse(key.GetValue(nameof(MultiMonitorMode)) as string, out MultiMonitorMode))
+                if (!Enum.TryParse(key.GetValue("MultiMonitorMode") as string, out MultiMonitorMode))
                 {
-                    // load value from legacy settings
                     MultiMonitorMode =
                         MultiscreenDisabled ? MultiMonitorModeEnum.MainOnly
                         : DifferentMoviesOnDual ? MultiMonitorModeEnum.DifferentVideos : MultiMonitorModeEnum.SameOnEach;
                 }
 
-                UseTimeOfDay = bool.Parse(key.GetValue(nameof(UseTimeOfDay)) as string ?? "True");
-                CacheVideos = bool.Parse(key.GetValue(nameof(CacheVideos)) as string ?? "True");
-                CacheLocation = key.GetValue(nameof(CacheLocation)) as string;
-                ChosenMovies = (key.GetValue(nameof(ChosenMovies)) as string ?? "");
-                JsonURL = key.GetValue(nameof(JsonURL)) as string;
+                UseTimeOfDay = bool.Parse(key.GetValue("UseTimeOfDay") as string ?? "True");
+                CacheVideos = bool.Parse(key.GetValue("CacheVideos") as string ?? "True");
+                CacheLocation = key.GetValue("CacheLocation") as string;
+                ChosenMovies = (key.GetValue("ChosenMovies") as string ?? "");
+                JsonURL = key.GetValue("JsonURL") as string ?? AerialGlobalVars.appleVideosURI;
+                if (IsLegacyVideoSource(JsonURL))
+                    JsonURL = AerialGlobalVars.appleVideosURI;
             }
         }
 
-        /// <summary>
-        /// Save text into the Registry.
-        /// </summary>
+        private static bool IsLegacyVideoSource(string url)
+        {
+            if (string.IsNullOrEmpty(url))
+                return true;
+            return url.IndexOf("a1.phobos.apple.com", StringComparison.OrdinalIgnoreCase) >= 0
+                || url.IndexOf("execute-api.us-east-1.amazonaws.com", StringComparison.OrdinalIgnoreCase) >= 0
+                || url.IndexOf("Aerials/2x/entries.json", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         public void SaveSettings()
         {
             RegistryKey key = Registry.CurrentUser.CreateSubKey(keyAddress);
             
-            key.SetValue(nameof(MultiMonitorMode), MultiMonitorMode);
-            key.SetValue(nameof(UseTimeOfDay), UseTimeOfDay);
-            key.SetValue(nameof(CacheVideos), CacheVideos);
-            key.SetValue(nameof(CacheLocation), CacheLocation);
-            key.SetValue(nameof(ChosenMovies), ChosenMovies);
-            key.SetValue(nameof(JsonURL), JsonURL);
+            key.SetValue("MultiMonitorMode", MultiMonitorMode);
+            key.SetValue("UseTimeOfDay", UseTimeOfDay);
+            key.SetValue("CacheVideos", CacheVideos);
+            key.SetValue("CacheLocation", CacheLocation);
+            key.SetValue("ChosenMovies", ChosenMovies);
+            key.SetValue("JsonURL", JsonURL);
 
-            // delete old keys
-            key.DeleteValue(nameof(DifferentMoviesOnDual), throwOnMissingValue: false);
-            key.DeleteValue(nameof(MultiscreenDisabled), throwOnMissingValue: false);
+            key.DeleteValue("DifferentMoviesOnDual", false);
+            key.DeleteValue("MultiscreenDisabled", false);
         }
-#pragma warning restore CS0618 // Type or member is obsolete
+#pragma warning restore 0618
 
         public enum MultiMonitorModeEnum
         {

@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Net;
 using System.IO;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Linq;
 
@@ -91,6 +92,27 @@ namespace ScreenSaver
             this.MouseClick += new System.Windows.Forms.MouseEventHandler(this.ScreenSaverForm_MouseClick);
             this.MouseMove += new System.Windows.Forms.MouseEventHandler(this.ScreenSaverForm_MouseMove);
             this.MouseUp += new System.Windows.Forms.MouseEventHandler(this.ScreenSaverForm_MouseUp);
+            this.FormClosing += ScreenSaverForm_FormClosing;
+        }
+
+        private void ScreenSaverForm_FormClosing(object sender, FormClosingEventArgs e)
+        {
+            NextVideoTimer.Enabled = false;
+            NextVideoTimer.Tick -= NextVideoTimer_Tick;
+            NextVideoTimer.Dispose();
+
+            try
+            {
+                if (player != null && player.IsHandleCreated)
+                {
+                    player.PlayStateChange -= player_PlayStateChange;
+                    player.close();
+                }
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine("Player shutdown: " + ex.Message);
+            }
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -319,44 +341,124 @@ namespace ScreenSaver
         private void SetNextVideo()
         {
             Trace.WriteLine("SetNextVideo()");
-            var cacheEnabled = new RegSettings().CacheVideos;
             if (showVideo)
             {
-                //If movies is null, when we tried to parse the JSON doc with the movies it
-                //failed or it was empty.
                 if (Movies == null || Movies.Count == 0)
                 {
                     showVideo = false;
-                    MessageBox.Show("Error finding the video locations.  Please confirm that the video source " +
-                        "is a valid JSON document and can be reached.  Resart after fixing the video source");
+                    var detail = string.IsNullOrEmpty(AerialContext.LastError)
+                        ? "No videos were loaded."
+                        : AerialContext.LastError;
+                    MessageBox.Show(
+                        "Error finding the video locations.\n\n" + detail +
+                        "\n\nConfirm the video source JSON can be reached, then restart Aerial.",
+                        "Aerial",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
 
                     return;
                 }
 
                 string url = Movies[currentVideoIndex].url;
-
-                if (Caching.IsHit(url))
-                {
-                    player.URL = Caching.Get(url);
-                }
-                else
-                {
-                    player.URL = url;
-                    if (cacheEnabled && shouldCache && 
-                        !previewMode &&  !Caching.IsCaching(url)) {
-                        Caching.StartDelayedCache(url);
-                    }
-                }
                 currentVideoIndex++;
                 if (currentVideoIndex >= Movies.Count)
                     currentVideoIndex = 0;
+
+                if (Caching.IsHit(url))
+                {
+                    SafeSetPlayerUrl(Caching.Get(url));
+                    PrefetchUpcoming();
+                    return;
+                }
+
+                var downloadUrl = url;
+                Task.Factory.StartNew(() => Caching.EnsureLocal(downloadUrl))
+                    .ContinueWith(t =>
+                    {
+                        var localPath = t.Status == TaskStatus.RanToCompletion ? t.Result : null;
+                        if (IsDisposed || !IsHandleCreated)
+                            return;
+
+                        BeginInvoke(new Action(() =>
+                        {
+                            if (!CanUsePlayer())
+                                return;
+
+                            if (!string.IsNullOrEmpty(localPath) && File.Exists(localPath))
+                            {
+                                SafeSetPlayerUrl(localPath);
+                                PrefetchUpcoming();
+                            }
+                            else if (!downloadUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                            {
+                                SafeSetPlayerUrl(downloadUrl);
+                            }
+                        }));
+                    });
             }
+        }
+
+        private bool CanUsePlayer()
+        {
+            return !IsDisposed && IsHandleCreated && player != null && player.IsHandleCreated && !player.IsDisposed;
+        }
+
+        private void SafeSetPlayerUrl(string url)
+        {
+            try
+            {
+                if (CanUsePlayer())
+                    player.URL = url;
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine("SafeSetPlayerUrl: " + ex.Message);
+            }
+        }
+
+        private bool TryGetPlayState(out WMPLib.WMPPlayState state)
+        {
+            state = WMPLib.WMPPlayState.wmppsUndefined;
+            try
+            {
+                if (!CanUsePlayer())
+                    return false;
+                state = player.playState;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine("TryGetPlayState: " + ex.Message);
+                return false;
+            }
+        }
+
+        private void PrefetchUpcoming()
+        {
+            var cacheEnabled = new RegSettings().CacheVideos;
+            if (!cacheEnabled || !shouldCache || previewMode || Movies == null || Movies.Count == 0)
+                return;
+
+            var next = Movies[currentVideoIndex].url;
+            if (!Caching.IsHit(next) && !Caching.IsCaching(next))
+                Caching.StartDelayedCache(next);
         }
 
         private void NextVideoTimer_Tick(object sender, EventArgs e)
         {
-            // Trace.WriteLine("Timer: " + state);
-            var state = this.player.playState;
+            if (!CanUsePlayer())
+            {
+                NextVideoTimer.Enabled = false;
+                return;
+            }
+
+            WMPLib.WMPPlayState state;
+            if (!TryGetPlayState(out state))
+            {
+                NextVideoTimer.Enabled = false;
+                return;
+            }
+
             if (state == WMPLib.WMPPlayState.wmppsReady ||
                 state == WMPLib.WMPPlayState.wmppsUndefined ||
                 state == WMPLib.WMPPlayState.wmppsStopped)
@@ -378,7 +480,7 @@ namespace ScreenSaver
         {
             this.player.enableContextMenu = false;
             this.player.settings.autoStart = true;
-            this.player.settings.enableErrorDialogs = true;
+            this.player.settings.enableErrorDialogs = false;
             this.player.stretchToFit = true;
             this.player.uiMode = "none";
             Application.AddMessageFilter(new IgnoreMouseClickMessageFilter(this, player));

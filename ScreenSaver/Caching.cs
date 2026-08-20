@@ -1,10 +1,11 @@
 ﻿using System.IO;
 using System;
-using System.ComponentModel;
 using System.Threading.Tasks;
 using System.Net;
 using System.Diagnostics;
 using System.Threading;
+using System.Collections.Generic;
+using System.Collections.Concurrent;
 
 namespace Aerial
 {
@@ -13,92 +14,271 @@ namespace Aerial
         public static string TempFolder = "";
         public static string CacheFolder = new RegSettings().CacheLocation;
 
-        public static int DelayAmount = 1000 * 10; // 10 seconds.
+        public static int DelayAmount = 1000 * 2;
         public static int NumOfCurrentDownloads = 0;
 
+        public static int QueueTotal = 0;
+        public static int QueueCompleted = 0;
+        public static int QueueFailed = 0;
+        public static int QueueSkipped = 0;
+        public static string CurrentFileName = "";
+        public static long CurrentBytes = 0;
+        public static long CurrentTotalBytes = 0;
+        public static string LastError = "";
+        public static bool IsBatchRunning = false;
 
+        static readonly object downloadGate = new object();
+        static readonly HashSet<string> activeDownloads = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        static readonly ConcurrentQueue<string> downloadQueue = new ConcurrentQueue<string>();
+        static int workersRunning = 0;
+        const int MaxWorkers = 2;
 
-        /// <summary>
-        /// Init cache. Clear partially downloaded files from temp folder.
-        /// </summary>
         internal static void Setup()
         {
-            // If there is no location stored in the Registry, use the default location
             if (string.IsNullOrWhiteSpace(CacheFolder))
             {
                 CacheFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Aerial");
             }
             TempFolder = Path.Combine(CacheFolder, "temp");
 
-            // Ensure folders exist
             Directory.CreateDirectory(CacheFolder);
             Directory.CreateDirectory(TempFolder);
 
-            // Delete partial temp files if any 
             foreach (var file in Directory.CreateDirectory(TempFolder).GetFiles())
             {
-                file.Delete();
+                try { file.Delete(); } catch { }
             }
         }
 
         internal static bool IsHit(string url)
         {
-            string filename = Path.GetFileName(url);
-            return File.Exists(Path.Combine(CacheFolder, filename));
+            if (string.IsNullOrEmpty(url))
+                return false;
+            string filename = Path.GetFileName(new Uri(url).LocalPath);
+            var path = Path.Combine(CacheFolder, filename);
+            return File.Exists(path) && new FileInfo(path).Length > 0;
         }
 
         internal static bool IsCaching(string url)
         {
-            string filename = Path.GetFileName(url);
-            return File.Exists(Path.Combine(TempFolder, filename));
+            if (string.IsNullOrEmpty(url))
+                return false;
+            string filename = Path.GetFileName(new Uri(url).LocalPath);
+            lock (downloadGate)
+            {
+                return activeDownloads.Contains(filename) || File.Exists(Path.Combine(TempFolder, filename));
+            }
         }
 
         internal static string Get(string url)
         {
-            string filename = Path.GetFileName(url);
+            string filename = Path.GetFileName(new Uri(url).LocalPath);
             return Path.Combine(CacheFolder, filename);
+        }
+
+        public static string EnsureLocal(string url)
+        {
+            if (string.IsNullOrEmpty(url))
+                return null;
+
+            if (IsHit(url))
+                return Get(url);
+
+            return DownloadToCache(url);
+        }
+
+        public static int CountCached(IEnumerable<string> urls)
+        {
+            int n = 0;
+            foreach (var url in urls)
+            {
+                if (IsHit(url))
+                    n++;
+            }
+            return n;
+        }
+
+        public static void EnqueueAll(IEnumerable<string> urls)
+        {
+            var pending = new List<string>();
+            foreach (var url in urls)
+            {
+                if (string.IsNullOrEmpty(url))
+                    continue;
+                if (IsHit(url))
+                {
+                    Interlocked.Increment(ref QueueSkipped);
+                    continue;
+                }
+                pending.Add(url);
+            }
+
+            Interlocked.Add(ref QueueTotal, pending.Count);
+            IsBatchRunning = true;
+            LastError = "";
+
+            foreach (var url in pending)
+                downloadQueue.Enqueue(url);
+
+            StartWorkers();
+        }
+
+        public static void ResetProgress()
+        {
+            QueueTotal = 0;
+            QueueCompleted = 0;
+            QueueFailed = 0;
+            QueueSkipped = 0;
+            CurrentFileName = "";
+            CurrentBytes = 0;
+            CurrentTotalBytes = 0;
+            LastError = "";
+        }
+
+        static void StartWorkers()
+        {
+            while (workersRunning < MaxWorkers)
+            {
+                if (Interlocked.Increment(ref workersRunning) > MaxWorkers)
+                {
+                    Interlocked.Decrement(ref workersRunning);
+                    break;
+                }
+
+                Task.Factory.StartNew(WorkerLoop, TaskCreationOptions.LongRunning);
+            }
+        }
+
+        static void WorkerLoop()
+        {
+            try
+            {
+                string url;
+                while (downloadQueue.TryDequeue(out url))
+                {
+                    if (IsHit(url))
+                    {
+                        Interlocked.Increment(ref QueueCompleted);
+                        continue;
+                    }
+
+                    if (!HasEnoughSpace())
+                    {
+                        LastError = "Not enough free disk space (need > 1 GB).";
+                        Interlocked.Increment(ref QueueFailed);
+                        continue;
+                    }
+
+                    var result = DownloadToCache(url);
+                    if (result != null)
+                        Interlocked.Increment(ref QueueCompleted);
+                    else
+                        Interlocked.Increment(ref QueueFailed);
+                }
+            }
+            finally
+            {
+                Interlocked.Decrement(ref workersRunning);
+                if (workersRunning == 0 && downloadQueue.IsEmpty)
+                {
+                    IsBatchRunning = false;
+                    CurrentFileName = "";
+                    CurrentBytes = 0;
+                    CurrentTotalBytes = 0;
+                }
+                else if (!downloadQueue.IsEmpty)
+                {
+                    StartWorkers();
+                }
+            }
+        }
+
+        public static string DownloadToCache(string url)
+        {
+            if (string.IsNullOrEmpty(url))
+                return null;
+
+            if (!HasEnoughSpace())
+            {
+                LastError = "Not enough free disk space (need > 1 GB).";
+                return null;
+            }
+
+            string filename = Path.GetFileName(new Uri(url).LocalPath);
+            string tempFullPath = Path.Combine(TempFolder, filename);
+            string cacheFullPath = Path.Combine(CacheFolder, filename);
+
+            lock (downloadGate)
+            {
+                if (activeDownloads.Contains(filename))
+                    return null;
+                activeDownloads.Add(filename);
+            }
+
+            DownloadStart();
+            CurrentFileName = filename;
+            CurrentBytes = 0;
+            CurrentTotalBytes = 0;
+
+            try
+            {
+                Directory.CreateDirectory(TempFolder);
+                Directory.CreateDirectory(CacheFolder);
+
+                if (File.Exists(tempFullPath))
+                    File.Delete(tempFullPath);
+
+                var request = (HttpWebRequest)WebRequest.Create(url);
+                request.Method = "GET";
+                request.UserAgent = "AerialScreenSaver/1.0";
+                request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+                request.Timeout = 1000 * 60 * 30;
+                request.ReadWriteTimeout = 1000 * 60 * 30;
+
+                using (var response = (HttpWebResponse)request.GetResponse())
+                using (var input = response.GetResponseStream())
+                using (var output = new FileStream(tempFullPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    CurrentTotalBytes = response.ContentLength > 0 ? response.ContentLength : 0;
+                    var buffer = new byte[81920];
+                    int read;
+                    long written = 0;
+                    while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        output.Write(buffer, 0, read);
+                        written += read;
+                        CurrentBytes = written;
+                    }
+                }
+
+                if (File.Exists(cacheFullPath))
+                    File.Delete(cacheFullPath);
+                File.Move(tempFullPath, cacheFullPath);
+                return cacheFullPath;
+            }
+            catch (Exception ex)
+            {
+                LastError = ex.Message;
+                Trace.WriteLine("DownloadToCache failed: " + ex);
+                try { if (File.Exists(tempFullPath)) File.Delete(tempFullPath); } catch { }
+                return null;
+            }
+            finally
+            {
+                lock (downloadGate)
+                {
+                    activeDownloads.Remove(filename);
+                }
+                DownloadEnd();
+            }
         }
 
         internal static void StartDelayedCache(string url)
         {
-            if (EnsureEnoughSpace())
-            {
-                Task.Delay(DelayAmount).ContinueWith(t =>
-                {
-                    if (!IsCaching(url))
-                    {
-                        using (WebClient client = new WebClient())
-                        {
-                            client.DownloadFileCompleted += new AsyncCompletedEventHandler(OnDownloadFileComplete);
-                            string filename = Path.GetFileName(url);
-                            client.DownloadFileAsync(new Uri(url), Path.Combine(TempFolder, filename), filename);
-                            DownloadStart();
-                        }
-                    }
-                });
-            }
-        }
-        private static void OnDownloadFileComplete(object sender, AsyncCompletedEventArgs e)
-        {
-            var filename = e.UserState.ToString();
-            var tempFullPath = Path.Combine(TempFolder, filename);
-            var cacheFullpath = Path.Combine(CacheFolder, filename);
-            if (e.Cancelled == false && e.Error == null)
-            {
-                // delete if old file exists
-                if (File.Exists(cacheFullpath))
-                    File.Delete(cacheFullpath);
+            if (string.IsNullOrEmpty(url) || !HasEnoughSpace() || IsHit(url) || IsCaching(url))
+                return;
 
-                Directory.Move(tempFullPath, cacheFullpath);
-            }
-            else
-            {
-                // attempt to remove partially downloaded file
-                File.Delete(tempFullPath);
-            }
-
-            DownloadEnd();
-            
+            Task.Factory.StartNew(() => DownloadToCache(url));
         }
 
         internal static async void UpdateCachePath(string oldCacheDirectory, string cacheLocation)
@@ -106,33 +286,25 @@ namespace Aerial
             if (oldCacheDirectory == cacheLocation) return;
             CacheFolder = cacheLocation;
 
-            // Move old cache to new location if space allows
             var currentCacheSpace = GetDirectorySize(oldCacheDirectory);
             if (currentCacheSpace < CacheSpace() - (1000 * 1000 * 1000))
             {
-                // Note might take a while, hanging the save dialog
-                // video blocks this command: Directory.Move(oldCacheDirectory, cacheLocation);
                 foreach (var f in Directory.GetFiles(oldCacheDirectory))
                 {
                     var newfile = Path.Combine(cacheLocation, Path.GetFileName(f));
                     if (!File.Exists(newfile))
                         await Task.Factory.StartNew(() => File.Move(f, newfile));
-
                 }
             }
 
             DeleteCache(oldCacheDirectory);
 
-            // Delete old cache
             try
             {
                 await Task.Factory.StartNew(() => Directory.Delete(oldCacheDirectory, true));
             }
             catch (UnauthorizedAccessException)
             {
-                // Leave dir for now.
-                // todo - windows removes all files after the video player stops using them,
-                // yet leaves the folder, we need to redo this operation in 3 mins, for example.
             }
         }
 
@@ -147,7 +319,6 @@ namespace Aerial
                 }
                 catch (UnauthorizedAccessException ex)
                 {
-                    // video may be used while deleting
                     Trace.WriteLine("Access denied while moving cached files " + ex);
                 }
             }
@@ -157,7 +328,7 @@ namespace Aerial
         {
             foreach (var drive in DriveInfo.GetDrives())
             {
-                if (CacheFolder.StartsWith(drive.Name))
+                if (CacheFolder.StartsWith(drive.Name, StringComparison.OrdinalIgnoreCase))
                     return drive.TotalFreeSpace;
             }
             return 0;
@@ -167,18 +338,14 @@ namespace Aerial
         {
             if (path == null) path = CacheFolder;
             long size = 0;
-            if (Directory.Exists(path)) 
+            if (Directory.Exists(path))
                 foreach (string name in Directory.GetFiles(path, "*.*"))
                     size += new FileInfo(name).Length;
 
             return size;
         }
 
-        /// <summary>
-        ///  Ensures the drive with user folder has more than 1 gig space left.
-        /// </summary>
-        /// <returns></returns>
-        private static bool EnsureEnoughSpace()
+        private static bool HasEnoughSpace()
         {
             return CacheSpace() > 1000000000;
         }
