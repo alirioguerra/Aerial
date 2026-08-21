@@ -35,18 +35,21 @@ namespace Aerial
             var time = (DateTime.Now.Hour < 6 || DateTime.Now.Hour > 19) ? "night" : "day";
             var ran = new Random();
             var settings = new RegSettings();
-            List<Asset> links = urls.SelectMany(s => s.assets)
+            var all = urls.SelectMany(s => s.assets)
                 .Where(t => !string.IsNullOrEmpty(t.url))
-                .Where(t => AssetSelected(t))
+                .ToList();
+
+            List<Asset> links = all
+                .Where(t => AssetSelected(t, settings))
                 .OrderBy(t => ran.Next())
                 .OrderByDescending(t => settings.UseTimeOfDay && t.timeOfDay == time)
                 .ToList();
 
-            if (links == null || links.Count == 0)
+            if (links.Count == 0)
             {
-                links = urls.SelectMany(s => s.assets)
-                    .Where(t => !string.IsNullOrEmpty(t.url))
-                    .ToList();
+                if (HasChosenMovies(settings))
+                    return new List<Asset>();
+                links = all;
             }
 
             if (settings.MultiMonitorMode == RegSettings.MultiMonitorModeEnum.DifferentVideos)
@@ -56,6 +59,12 @@ namespace Aerial
                 cachedPlaylist = links;
 
             return cachedPlaylist;
+        }
+
+        public static void ResetCachedPlaylist()
+        {
+            cachedEntities = null;
+            cachedPlaylist = null;
         }
 
         public static IdAsset[] GetAllEntries()
@@ -71,7 +80,7 @@ namespace Aerial
 #endif
 
             var fetchUrl = StripUrlMarker(aerialUrl);
-            var prefer4K = Prefer4K(aerialUrl);
+            var prefer4K = settings.Prefer4K || Prefer4KFromUrl(aerialUrl);
             LastError = null;
 
             string entries = TryReadCatalogCache(fetchUrl);
@@ -388,7 +397,7 @@ namespace Aerial
             return marker >= 0 ? url.Substring(0, marker) : url;
         }
 
-        private static bool Prefer4K(string aerialUrl)
+        private static bool Prefer4KFromUrl(string aerialUrl)
         {
             if (string.IsNullOrEmpty(aerialUrl))
                 return false;
@@ -396,19 +405,43 @@ namespace Aerial
                 || string.Equals(aerialUrl, AerialGlobalVars.applefourKVideoURI, StringComparison.OrdinalIgnoreCase);
         }
 
-        private static bool AssetSelected(Asset a)
+        private static bool HasChosenMovies(RegSettings settings)
         {
-            var settings = new RegSettings();
+            if (settings == null || string.IsNullOrEmpty(settings.ChosenMovies))
+                return false;
+            return settings.ChosenMovies.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries).Length > 0;
+        }
 
-            if (String.IsNullOrEmpty(settings.ChosenMovies))
-            {
+        private static bool AssetSelected(Asset a, RegSettings settings)
+        {
+            if (settings == null)
+                settings = new RegSettings();
+
+            if (!HasChosenMovies(settings))
                 return true;
+
+            var selected = settings.ChosenMovies.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (var entry in selected)
+            {
+                var id = GetIdFromTimeAndIdNumbered(entry);
+                if (!string.IsNullOrEmpty(a.id) &&
+                    !string.Equals(id, "NO ID IN STRING", StringComparison.Ordinal) &&
+                    string.Equals(id, a.id, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                if (entry.IndexOf("(" + a.id + ")", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+
+                if (!string.IsNullOrEmpty(a.TimeAndIdNumbered()) &&
+                    entry.EndsWith(a.TimeAndIdNumbered(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
             }
 
-            var selected = new RegSettings().ChosenMovies.Split(';').ToList();
-            List<string> selectedIds = selected.Select(s => GetIdFromTimeAndIdNumbered(s)).ToList();
-
-            return selectedIds.Contains(a.id);
+            return false;
         }
 
         public static string GetIdFromTimeAndIdNumbered(string TimeAndId)
@@ -417,7 +450,7 @@ namespace Aerial
 
             if (splitString.Length > 1)
             {
-                return splitString[1];
+                return splitString[1].Trim();
             }
             else
             {

@@ -15,6 +15,7 @@ namespace Aerial
         public MultiMonitorModeEnum MultiMonitorMode = RegSettings.MultiMonitorModeEnum.MainOnly;
         public bool UseTimeOfDay = true;
         public bool CacheVideos = true;
+        public bool Prefer4K = true;
         public string CacheLocation = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Aerial");
         public string ChosenMovies = "";
         public string JsonURL = AerialGlobalVars.appleVideosURI;
@@ -37,11 +38,15 @@ namespace Aerial
 
                 UseTimeOfDay = bool.Parse(key.GetValue("UseTimeOfDay") as string ?? "True");
                 CacheVideos = bool.Parse(key.GetValue("CacheVideos") as string ?? "True");
+                Prefer4K = bool.Parse(key.GetValue("Prefer4K") as string ?? "True");
                 CacheLocation = key.GetValue("CacheLocation") as string;
                 ChosenMovies = (key.GetValue("ChosenMovies") as string ?? "");
                 JsonURL = key.GetValue("JsonURL") as string ?? AerialGlobalVars.appleVideosURI;
                 if (IsLegacyVideoSource(JsonURL))
                     JsonURL = AerialGlobalVars.appleVideosURI;
+
+                if (JsonURL.IndexOf("res=4k", StringComparison.OrdinalIgnoreCase) >= 0)
+                    Prefer4K = true;
             }
         }
 
@@ -57,10 +62,11 @@ namespace Aerial
         public void SaveSettings()
         {
             RegistryKey key = Registry.CurrentUser.CreateSubKey(keyAddress);
-            
+
             key.SetValue("MultiMonitorMode", MultiMonitorMode);
             key.SetValue("UseTimeOfDay", UseTimeOfDay);
             key.SetValue("CacheVideos", CacheVideos);
+            key.SetValue("Prefer4K", Prefer4K);
             key.SetValue("CacheLocation", CacheLocation);
             key.SetValue("ChosenMovies", ChosenMovies);
             key.SetValue("JsonURL", JsonURL);

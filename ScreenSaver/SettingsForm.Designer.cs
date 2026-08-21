@@ -168,8 +168,8 @@ namespace ScreenSaver
             // cbLivePreview
             // 
             this.cbLivePreview.AutoSize = true;
-            this.cbLivePreview.Checked = true;
-            this.cbLivePreview.CheckState = System.Windows.Forms.CheckState.Checked;
+            this.cbLivePreview.Checked = false;
+            this.cbLivePreview.CheckState = System.Windows.Forms.CheckState.Unchecked;
             this.cbLivePreview.Location = new System.Drawing.Point(151, 208);
             this.cbLivePreview.Name = "cbLivePreview";
             this.cbLivePreview.Size = new System.Drawing.Size(87, 17);

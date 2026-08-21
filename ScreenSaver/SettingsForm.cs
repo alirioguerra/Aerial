@@ -13,6 +13,9 @@ namespace ScreenSaver
 {
     public partial class SettingsForm : Form
     {
+        private bool prefer4K = true;
+        private int previewRequestId = 0;
+
         public SettingsForm()
         {
             InitializeComponent();
@@ -36,6 +39,7 @@ namespace ScreenSaver
             chkUseTimeOfDay.Checked = settings.UseTimeOfDay;
             //chkMultiscreenDisabled.Checked = settings.MultiscreenDisabled;
             chkCacheVideos.Checked = settings.CacheVideos;
+            prefer4K = settings.Prefer4K;
             cbMultiScreenMode.DataBindEnum(settings.MultiMonitorMode);
 
             if (settings.CacheLocation == null || settings.CacheLocation == "")
@@ -49,7 +53,9 @@ namespace ScreenSaver
 
             if (String.IsNullOrEmpty(settings.JsonURL))
             {
-                changeVideoSourceText.Text = AerialGlobalVars.appleVideosURI;
+                changeVideoSourceText.Text = prefer4K
+                    ? AerialGlobalVars.applefourKVideoURI
+                    : AerialGlobalVars.appleVideosURI;
             } else
             {
                 changeVideoSourceText.Text = settings.JsonURL;
@@ -74,7 +80,7 @@ namespace ScreenSaver
         {
             this.player.enableContextMenu = false;
             this.player.settings.autoStart = true;
-            this.player.settings.enableErrorDialogs = true;
+            this.player.settings.enableErrorDialogs = false;
             this.player.stretchToFit = true;
             this.player.uiMode = "none";
         }
@@ -95,28 +101,68 @@ namespace ScreenSaver
         private void tvChosen_AfterSelect(object sender, TreeViewEventArgs e)
         {
             Trace.WriteLine("Selected tree element " + e.Node.FullPath);
-            if (cbLivePreview.Checked && e.Node.FullPath.Contains("\\"))
+            if (!cbLivePreview.Checked || e.Node == null || !e.Node.FullPath.Contains("\\"))
+                return;
+
+            string url = tvChosen.GetUrl(e.Node.FullPath);
+            if (string.IsNullOrEmpty(url))
+                return;
+
+            // Only preview files already on disk. Downloading 4K HEVC here blows memory/disk.
+            if (!Caching.IsHit(url))
             {
-                string url = tvChosen.GetUrl(e.Node.FullPath);
-                if (Caching.IsHit(url))
+                SafeStopPreview();
+                return;
+            }
+
+            int requestId = System.Threading.Interlocked.Increment(ref previewRequestId);
+            string localPath = Caching.Get(url);
+            BeginInvoke(new Action(() =>
+            {
+                if (requestId != previewRequestId || IsDisposed)
+                    return;
+                SafePlayPreview(localPath);
+            }));
+        }
+
+        private void SafeStopPreview()
+        {
+            try
+            {
+                if (player == null || player.IsDisposed || !player.IsHandleCreated)
+                    return;
+                player.Ctlcontrols.stop();
+                player.URL = "";
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine("SafeStopPreview: " + ex.Message);
+            }
+        }
+
+        private void SafePlayPreview(string path)
+        {
+            try
+            {
+                if (player == null || player.IsDisposed || !player.IsHandleCreated)
+                    return;
+                if (string.IsNullOrEmpty(path) || !File.Exists(path))
+                    return;
+
+                // Large 4K files can make WMP busy/OOM if swapped too fast.
+                var info = new FileInfo(path);
+                if (info.Length > 400L * 1024L * 1024L)
                 {
-                    player.URL = Caching.Get(url);
+                    SafeStopPreview();
+                    return;
                 }
-                else
-                {
-                    Task.Factory.StartNew(() => Caching.EnsureLocal(url))
-                        .ContinueWith(t =>
-                        {
-                            var localPath = t.Status == TaskStatus.RanToCompletion ? t.Result : null;
-                            if (IsDisposed || !IsHandleCreated || string.IsNullOrEmpty(localPath))
-                                return;
-                            BeginInvoke(new Action(() =>
-                            {
-                                if (!IsDisposed && File.Exists(localPath))
-                                    player.URL = localPath;
-                            }));
-                        });
-                }
+
+                player.Ctlcontrols.stop();
+                player.URL = path;
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine("SafePlayPreview: " + ex.Message);
             }
         }
 
@@ -250,14 +296,14 @@ namespace ScreenSaver
             string oldCacheDirectory = settings.CacheLocation;
             settings.CacheLocation = txtCacheFolderPath.Text;
             settings.JsonURL = changeVideoSourceText.Text;
-
+            settings.Prefer4K = prefer4K
+                || changeVideoSourceText.Text.IndexOf("res=4k", StringComparison.OrdinalIgnoreCase) >= 0;
             settings.ChosenMovies = tvChosen.ConcatChosenEntities();
-
             settings.SaveSettings();
+            AerialContext.ResetCachedPlaylist();
 
             Caching.UpdateCachePath(oldCacheDirectory, settings.CacheLocation);
         }
-
 
         private void okButton_Click(object sender, EventArgs e)
         {
@@ -349,11 +395,13 @@ namespace ScreenSaver
 
         private void videoSourceResetButton_Click(object sender, EventArgs e)
         {
+            prefer4K = false;
             changeVideoSourceText.Text = AerialGlobalVars.appleVideosURI;
         }
 
         private void SetToFourK_btn_Click(object sender, EventArgs e)
         {
+            prefer4K = true;
             changeVideoSourceText.Text = AerialGlobalVars.applefourKVideoURI;
         }
 

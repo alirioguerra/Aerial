@@ -56,6 +56,8 @@ namespace Aerial.Controls
 
         private void StartPlayer()
         {
+            if (Nodes.Count == 0 || Nodes[0].Nodes.Count == 0)
+                return;
             SelectedNode = Nodes[0].Nodes[0];
             Select();
             TopNode.EnsureVisible();
@@ -80,25 +82,31 @@ namespace Aerial.Controls
 
             updatingChecked = true;
 
-            if (!e.Node.FullPath.Contains("\\"))
+            try
             {
-                foreach (TreeNode node in e.Node.Nodes)
-                    node.Checked = e.Node.Checked;
-            }
-            else
-            {
-                foreach (TreeNode n in e.Node.Parent.Nodes)
+                if (!e.Node.FullPath.Contains("\\"))
                 {
-                    if (!n.Checked)
-                    {
-                        e.Node.Parent.Checked = false;
-                        return;
-                    }
+                    foreach (TreeNode node in e.Node.Nodes)
+                        node.Checked = e.Node.Checked;
                 }
-                e.Node.Parent.Checked = true;
+                else if (e.Node.Parent != null)
+                {
+                    bool allChecked = true;
+                    foreach (TreeNode n in e.Node.Parent.Nodes)
+                    {
+                        if (!n.Checked)
+                        {
+                            allChecked = false;
+                            break;
+                        }
+                    }
+                    e.Node.Parent.Checked = allChecked;
+                }
             }
-
-            updatingChecked = false;
+            finally
+            {
+                updatingChecked = false;
+            }
         }
 
         internal string GetUrl(string fullPath)

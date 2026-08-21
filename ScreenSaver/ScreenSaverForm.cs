@@ -347,7 +347,7 @@ namespace ScreenSaver
                 {
                     showVideo = false;
                     var detail = string.IsNullOrEmpty(AerialContext.LastError)
-                        ? "No videos were loaded."
+                        ? "No videos matched your selection. Open Settings, pick the videos again, and click OK."
                         : AerialContext.LastError;
                     MessageBox.Show(
                         "Error finding the video locations.\n\n" + detail +
