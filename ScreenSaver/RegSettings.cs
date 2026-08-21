@@ -73,6 +73,8 @@ namespace Aerial
 
             key.DeleteValue("DifferentMoviesOnDual", false);
             key.DeleteValue("MultiscreenDisabled", false);
+            key.DeleteValue("UseCustomVideo", false);
+            key.DeleteValue("CustomVideoUrl", false);
         }
 #pragma warning restore 0618
 

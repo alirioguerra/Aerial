@@ -407,12 +407,30 @@ namespace ScreenSaver
         {
             try
             {
-                if (CanUsePlayer())
-                    player.URL = url;
+                if (!CanUsePlayer())
+                    return;
+                MutePlayer();
+                player.URL = url;
+                MutePlayer();
             }
             catch (Exception ex)
             {
                 Trace.WriteLine("SafeSetPlayerUrl: " + ex.Message);
+            }
+        }
+
+        private void MutePlayer()
+        {
+            try
+            {
+                if (!CanUsePlayer())
+                    return;
+                player.settings.mute = true;
+                player.settings.volume = 0;
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine("MutePlayer: " + ex.Message);
             }
         }
 
@@ -473,6 +491,7 @@ namespace ScreenSaver
 
         private void player_PlayStateChange(object sender, AxWMPLib._WMPOCXEvents_PlayStateChangeEvent e)
         {
+            MutePlayer();
             NativeMethods.EnableMonitorSleep();
         }
 
@@ -481,6 +500,8 @@ namespace ScreenSaver
             this.player.enableContextMenu = false;
             this.player.settings.autoStart = true;
             this.player.settings.enableErrorDialogs = false;
+            this.player.settings.mute = true;
+            this.player.settings.volume = 0;
             this.player.stretchToFit = true;
             this.player.uiMode = "none";
             Application.AddMessageFilter(new IgnoreMouseClickMessageFilter(this, player));

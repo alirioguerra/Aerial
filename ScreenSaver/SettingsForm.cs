@@ -81,6 +81,8 @@ namespace ScreenSaver
             this.player.enableContextMenu = false;
             this.player.settings.autoStart = true;
             this.player.settings.enableErrorDialogs = false;
+            this.player.settings.mute = true;
+            this.player.settings.volume = 0;
             this.player.stretchToFit = true;
             this.player.uiMode = "none";
         }
@@ -158,7 +160,11 @@ namespace ScreenSaver
                 }
 
                 player.Ctlcontrols.stop();
+                player.settings.mute = true;
+                player.settings.volume = 0;
                 player.URL = path;
+                player.settings.mute = true;
+                player.settings.volume = 0;
             }
             catch (Exception ex)
             {
@@ -275,12 +281,18 @@ namespace ScreenSaver
 
         private void ShowSpace()
         {
-            var cacheSize = NativeMethods.GetExplorerFileSize(Caching.GetDirectorySize());
-            lblCacheSize.Text = "Current Cache Size: " + cacheSize;
+            try
+            {
+                var cacheSize = NativeMethods.GetExplorerFileSize(Caching.GetDirectorySize());
+                lblCacheSize.Text = "Current Cache Size: " + cacheSize;
 
-            var cacheFree = NativeMethods.GetExplorerFileSize(Caching.CacheSpace());
-            lblFreeSpace.Text = "Free Space Available on drive: " + cacheFree;
-
+                var cacheFree = NativeMethods.GetExplorerFileSize(Caching.CacheSpace());
+                lblFreeSpace.Text = "Free Space Available on drive: " + cacheFree;
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine("ShowSpace: " + ex.Message);
+            }
         }
 
         /// <summary>

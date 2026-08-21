@@ -16,6 +16,11 @@ namespace Aerial
         static List<Asset> cachedPlaylist;
         public static string LastError { get; private set; }
 
+        public static void SetLastError(string message)
+        {
+            LastError = message;
+        }
+
         public static List<Asset> GetMovies()
         {
             var urls = GetAllEntries();

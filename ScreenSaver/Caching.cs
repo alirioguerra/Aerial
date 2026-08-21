@@ -54,24 +54,42 @@ namespace Aerial
         {
             if (string.IsNullOrEmpty(url))
                 return false;
-            string filename = Path.GetFileName(new Uri(url).LocalPath);
-            var path = Path.Combine(CacheFolder, filename);
-            return File.Exists(path) && new FileInfo(path).Length > 0;
+            if (File.Exists(url))
+                return true;
+            try
+            {
+                string filename = Path.GetFileName(new Uri(url).LocalPath);
+                var path = Path.Combine(CacheFolder, filename);
+                return File.Exists(path) && new FileInfo(path).Length > 0;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         internal static bool IsCaching(string url)
         {
-            if (string.IsNullOrEmpty(url))
+            if (string.IsNullOrEmpty(url) || File.Exists(url))
                 return false;
-            string filename = Path.GetFileName(new Uri(url).LocalPath);
-            lock (downloadGate)
+            try
             {
-                return activeDownloads.Contains(filename) || File.Exists(Path.Combine(TempFolder, filename));
+                string filename = Path.GetFileName(new Uri(url).LocalPath);
+                lock (downloadGate)
+                {
+                    return activeDownloads.Contains(filename) || File.Exists(Path.Combine(TempFolder, filename));
+                }
+            }
+            catch
+            {
+                return false;
             }
         }
 
         internal static string Get(string url)
         {
+            if (File.Exists(url))
+                return url;
             string filename = Path.GetFileName(new Uri(url).LocalPath);
             return Path.Combine(CacheFolder, filename);
         }
@@ -80,6 +98,9 @@ namespace Aerial
         {
             if (string.IsNullOrEmpty(url))
                 return null;
+
+            if (File.Exists(url))
+                return url;
 
             if (IsHit(url))
                 return Get(url);
@@ -308,18 +329,36 @@ namespace Aerial
             }
         }
 
-        public static async void DeleteCache(string folder = null)
+        public static void DeleteCache(string folder = null)
         {
             if (folder == null) folder = CacheFolder;
+            if (!Directory.Exists(folder))
+                return;
+
             foreach (var f in Directory.GetFiles(folder))
             {
                 try
                 {
-                    await Task.Factory.StartNew(() => File.Delete(f));
+                    var name = Path.GetFileName(f);
+                    if (string.Equals(name, "entries.json", StringComparison.OrdinalIgnoreCase) ||
+                        name.EndsWith(".entries.json", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    File.Delete(f);
                 }
-                catch (UnauthorizedAccessException ex)
+                catch (Exception ex)
                 {
-                    Trace.WriteLine("Access denied while moving cached files " + ex);
+                    Trace.WriteLine("DeleteCache: " + ex.Message);
+                }
+            }
+
+            var temp = Path.Combine(folder, "temp");
+            if (Directory.Exists(temp))
+            {
+                foreach (var f in Directory.GetFiles(temp))
+                {
+                    try { File.Delete(f); }
+                    catch (Exception ex) { Trace.WriteLine("DeleteCache temp: " + ex.Message); }
                 }
             }
         }
@@ -338,9 +377,28 @@ namespace Aerial
         {
             if (path == null) path = CacheFolder;
             long size = 0;
-            if (Directory.Exists(path))
-                foreach (string name in Directory.GetFiles(path, "*.*"))
-                    size += new FileInfo(name).Length;
+            if (!Directory.Exists(path))
+                return 0;
+
+            try
+            {
+                foreach (string name in Directory.GetFiles(path, "*.*", SearchOption.AllDirectories))
+                {
+                    try
+                    {
+                        var info = new FileInfo(name);
+                        if (info.Exists)
+                            size += info.Length;
+                    }
+                    catch (FileNotFoundException) { }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine("GetDirectorySize: " + ex.Message);
+            }
 
             return size;
         }
